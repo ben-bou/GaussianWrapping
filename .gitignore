@@ -2,7 +2,7 @@
 .vscode
 output*/
 build
-__pycache__
+*/__pycache__
 tensorboard_3d
 screenshots
 debug/
