@@ -11,6 +11,7 @@ sys.path.append(SUBMODULES_DIR)
 sys.path.append(os.path.join(SUBMODULES_DIR, 'Depth-Anything-V2'))
 
 import torch
+import torch.nn as nn
 from random import randint
 from gaussian_wrapping.utils.loss_utils import l1_loss, L1_loss_appearance, get_img_grad_weight
 from fused_ssim import fused_ssim
@@ -34,6 +35,8 @@ import time
 
 from gaussian_wrapping.utils.geometry_utils import depth_to_normal, depth_to_normal_with_mask
 from gaussian_wrapping.utils.log_utils import log_normal_field_training_progress
+from gaussian_wrapping.utils.general_utils import get_expon_lr_func
+from gaussian_wrapping.utils.graphics_utils import rotation_6d_to_matrix
 from gaussian_wrapping.regularization.regularizer.normal_field import (
     initialize_normal_field,
     compute_normal_field_regularization,
@@ -125,6 +128,35 @@ def training(
     print(f"[INFO] Using 3D Mip Filter: {gaussians.use_mip_filter}")
     print(f"[INFO] Using learnable SDF: {gaussians.learn_occupancy}")
 
+    # ---Pose refinement setup (VGGT-X style: 3 trans + 6D rot per camera)---
+    pose_params = []
+    if args.use_pose_refinement:
+        for i, cam in enumerate(scene.getTrainCameras()):
+            if i == args.pose_reference_camera:
+                cam.pose_residual = None  # anchor: fixed pose
+                cam.pose_refinement_enabled = False
+            else:
+                cam.pose_residual = nn.Parameter(
+                    torch.zeros(9, device=cam.data_device)
+                )
+                cam.pose_refinement_enabled = True
+                pose_params.append(cam.pose_residual)
+        if pose_params:
+            gaussians.optimizer.add_param_group(
+                {'params': pose_params, 'lr': args.pose_lr_init, 'name': 'pose_residual'}
+            )
+            pose_scheduler_args = get_expon_lr_func(
+                lr_init=args.pose_lr_init,
+                lr_final=args.pose_lr_final,
+                lr_delay_mult=args.pose_lr_delay_mult,
+                max_steps=args.pose_lr_max_steps,
+            )
+        else:
+            pose_scheduler_args = None
+    else:
+        pose_scheduler_args = None
+    ema_pose_reg_loss_for_log = 0.0
+
     if args.use_normal_field:
         print(f"[INFO] Using {n_gaussian_features} learnable Gaussian features.")
 
@@ -179,7 +211,7 @@ def training(
     ema_back_pivots_occlusion_loss_for_log = 0.0
     ema_gaussian_flattening_loss_for_log = 0.0
     ema_sdf_and_normal_field_consistency_loss_for_log = 0.0
-    
+
     # ---Prepare Multiview Regularization---
     if args.multiview:
         print("[INFO] Using multiview regularization.")
@@ -278,6 +310,10 @@ def training(
             pipe.debug = True
 
         bg = torch.rand((3), device="cuda") if opt.random_background else background
+
+        # ---Apply pose residual before rendering---
+        if args.use_pose_refinement and iteration >= args.pose_refine_from_iter:
+            viewpoint_cam.apply_pose_residual()
             
         reg_kick_on = iteration >= args.regularization_from_iter
         normal_field_kick_on = args.use_normal_field and (iteration >= normal_field_config["start_iter"])
@@ -322,7 +358,16 @@ def training(
             Ll1 = l1_loss(image, gt_image)
         ssim_value = fused_ssim(image.unsqueeze(0), gt_image.unsqueeze(0), padding="valid")
         loss = (1.0 - opt.lambda_dssim) * Ll1 + opt.lambda_dssim * (1.0 - ssim_value)
-        
+
+        # ---Pose refinement regularization---
+        if args.use_pose_refinement and iteration >= args.pose_refine_from_iter:
+            pose_reg = 0.0
+            for cam in scene.getTrainCameras():
+                if cam.pose_residual is not None:
+                    pose_reg = pose_reg + (cam.pose_residual ** 2).sum()
+            loss = loss + args.pose_reg_lambda * pose_reg
+            ema_pose_reg_loss_for_log = 0.4 * pose_reg.item() + 0.6 * ema_pose_reg_loss_for_log
+
         # Depth-Normal Consistency Regularization
         if reg_kick_on:
             if args.mask_depth_normal:
@@ -702,6 +747,19 @@ def training(
                     visible = radii>0
                     gaussians.optimizer.step(visible, radii.shape[0])
                 gaussians.optimizer.zero_grad(set_to_none = True)
+
+                # ---Pose LR scheduling---
+                if pose_scheduler_args is not None and iteration >= args.pose_refine_from_iter:
+                    lr = pose_scheduler_args(iteration)
+                    for param_group in gaussians.optimizer.param_groups:
+                        if param_group['name'] == 'pose_residual':
+                            param_group['lr'] = lr
+
+                # ---Freeze poses after threshold---
+                if iteration >= args.freeze_poses_after_iter:
+                    for cam in scene.getTrainCameras():
+                        if cam.pose_residual is not None:
+                            cam.pose_residual.requires_grad_(False)
 
             # ---Save checkpoint---
             if (iteration in checkpoint_iterations):

@@ -13,7 +13,7 @@ import math
 import torch
 from torch import nn
 import numpy as np
-from gaussian_wrapping.utils.graphics_utils import getWorld2View2, getProjectionMatrix
+from gaussian_wrapping.utils.graphics_utils import getWorld2View2, getProjectionMatrix, rotation_6d_to_matrix
 
 class Camera(nn.Module):
     def __init__(self, colmap_id, R, T, FoVx, FoVy, image, gt_alpha_mask,
@@ -58,14 +58,56 @@ class Camera(nn.Module):
         self.projection_matrix = getProjectionMatrix(znear=self.znear, zfar=self.zfar, fovX=self.FoVx, fovY=self.FoVy).transpose(0,1).cuda()
         self.full_proj_transform = (self.world_view_transform.unsqueeze(0).bmm(self.projection_matrix.unsqueeze(0))).squeeze(0)
         self.camera_center = self.world_view_transform.inverse()[3, :3]
-        
+
+        # Store base pose (from VGGT-omega) as non-learnable buffers
+        self.base_world_view_transform = self.world_view_transform.clone().detach()
+
+        # Learnable pose residual: 3D translation + 6D rotation (9 params)
+        # None for the reference/anchor camera (fixed pose)
+        self.pose_residual = None
+        self.pose_refinement_enabled = False
+
         self.Fx = self.image_width / (2 * math.tan(self.FoVx / 2.))
         self.Fy = self.image_height / (2 * math.tan(self.FoVy / 2.))
         self.Cx = float(self.image_width - 1) / 2
         self.Cy = float(self.image_height - 1) / 2
-        
+
         # self.gt_mask = None
-    
+
+    def apply_pose_residual(self):
+        """
+        Recompute world_view_transform, full_proj_transform, camera_center
+        from base pose + learned se(3)-like residual (3 trans + 6D rot).
+        Must be called before rendering when pose_refinement_enabled is True.
+        """
+        if not self.pose_refinement_enabled or self.pose_residual is None:
+            return
+
+        dx = self.pose_residual[:3]      # (3,) translation delta
+        drot = self.pose_residual[3:9]   # (6,) rotation delta in 6D representation
+
+        # Build delta rotation from 6D representation
+        rot = rotation_6d_to_matrix(drot.unsqueeze(0)).squeeze(0)  # (3, 3)
+
+        # Build delta transform (camera-to-world convention)
+        delta = torch.eye(4, device=self.data_device, dtype=self.world_view_transform.dtype)
+        delta[:3, :3] = rot
+        delta[:3, 3] = dx
+
+        # Base world-to-view (4, 4)
+        base_w2v = self.base_world_view_transform
+
+        # Convert base w2v to camera-to-world, apply delta, convert back
+        base_c2w = torch.linalg.inv(base_w2v)
+        c2w_corrected = base_c2w @ delta  # right-multiply on c2w
+        w2v_corrected = torch.linalg.inv(c2w_corrected)
+
+        self.world_view_transform = w2v_corrected
+        self.full_proj_transform = (
+            self.world_view_transform.unsqueeze(0) @ self.projection_matrix.unsqueeze(0)
+        ).squeeze(0)
+        self.camera_center = self.world_view_transform.inverse()[3, :3]
+
     @property
     def gray_image(self):
         return (

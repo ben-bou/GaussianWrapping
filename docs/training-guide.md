@@ -147,6 +147,76 @@ Total loss = rendering loss + all active regularizers.
 All weights and schedules inside the regularizers come from their YAML configs —
 see [regularization-configs.md](regularization-configs.md).
 
+### Pose refinement (VGGT-X style)
+
+When `use_pose_refinement` is enabled, each training camera receives a learnable
+residual on top of its base pose from VGGT-ω. The base rotation/translation are
+kept fixed; only the residual is optimized.
+
+#### Parameterization
+
+Each camera `i` has a 9-dimensional residual vector `ξ_i = [ρ_i, φ_i]` where:
+- `ρ_i ∈ ℝ³` is a translation delta
+- `φ_i ∈ ℝ⁶` is a rotation delta in the **6D representation** of Zhou et al.
+  (2019), which is smooth at the identity and has no singularities for small
+  rotations (unlike `se(3)` exponential maps that divide by `‖φ‖`).
+
+The 6D vector is converted to a rotation matrix via Gram–Schmidt orthogonalization
+(`rotation_6d_to_matrix` in `gaussian_wrapping/utils/graphics_utils.py`).
+
+#### Application at render time
+
+Before each render, the effective camera-to-world transform is computed as:
+
+```
+c2w_eff = c2w_base @ delta(ξ_i)
+```
+
+where `delta(ξ_i)` is a 4×4 homogeneous transform with the 6D-derived rotation in
+the upper-left and `ρ_i` as the translation. The effective world-to-view transform
+(`world_view_transform`), `full_proj_transform`, and `camera_center` are then
+recomputed from `c2w_eff` and used by the rasterizer. This matches VGGT-X's
+`CameraOptModule.forward` exactly.
+
+#### Anchor camera
+
+One camera (index `pose_reference_camera`, default `0`) is anchored: its
+`pose_residual` is `None` and it is never optimized. This fixes the global
+translation/scale gauge that epipolar/photometric geometry cannot determine.
+
+#### Loss
+
+A weak quadratic penalty is added to the total loss:
+
+```
+loss += pose_reg_lambda · Σ_i ||ξ_i||²
+```
+
+This acts as a practical safeguard keeping residuals close to zero; it is not a
+required VGGT-X component but stabilizes early training.
+
+#### Schedule
+
+- Pose refinement is active only in `[pose_refine_from_iter, pose_refine_until_iter)`.
+- The pose learning rate decays exponentially from `pose_lr_init` to
+  `pose_lr_final` over `pose_lr_max_steps` steps (same scheduler family as
+  Gaussian positions).
+- After `freeze_poses_after_iter`, all pose residuals are frozen
+  (`requires_grad_(False)`) and no longer updated, so densification and the rest
+of training proceed with fixed refined poses.
+
+Pose residuals are stored as `nn.Parameter` on each `Camera` object and are added
+to the existing `gaussians.optimizer` as a separate param group named
+`"pose_residual"` — no separate optimizer is created.
+
+#### Checkpointing
+
+Pose residuals live on `Camera` objects, not on `GaussianModel`. The existing
+`GaussianModel.capture()` / `restore()` checkpoint format does not include them.
+If you resume from a checkpoint, pose residuals are re-initialized to zero (the
+base VGGT-ω pose is used). Saving/restoring pose state across checkpoints is an
+optional downstream extension.
+
 ### Densification and pruning (before `densify_until_iter`)
 
 - Statistics accumulate every iteration
@@ -255,6 +325,44 @@ gw-train -s <DATASET> -m <OUTPUT> --no_normal_field
 gw-train -s <DATASET> -m <OUTPUT> \
     --wandb_project <project> --wandb_entity <entity> --wandb_name <run>
 ```
+
+## Downstream changes (`GW_experiments`)
+
+Because `use_pose_refinement` and its 9 companion fields are added to
+`gaussian_wrapping.api.TrainingConfig` (now 89 fields, up from 78), the
+downstream `GW_experiments` harness must be updated to keep the API contract
+intact. The contract test
+`tests/test_config.py::test_package_training_config_fields_match` asserts that
+`TrainConfig.to_package_kwargs()` produces exactly the field set of
+`TrainingConfig`.
+
+### Required changes in `GW_experiments`
+
+1. **`utils/config.py`** — add the 10 pose-refinement fields to the appropriate
+   group dataclass with defaults matching the CLI defaults; extend
+   `TrainConfig.validate()` if any need range/consistency checks (dotted-path
+   errors with `hint=`); add them to `to_package_kwargs()` under the matching
+   comment section.
+2. **`utils/command.py`** — map each field to the package CLI flag (booleans →
+   `--flag`/`--no-flag`; floats/ints → direct mapping) or add it to
+   `NON_CLI_FIELDS`. The meta-test
+   `tests/test_command.py::test_every_config_field_is_mapped_or_allowlisted`
+   fails otherwise.
+3. **Tests** — extend `tests/test_config.py` (parsing/coercion/validation) and,
+   if it affects the CLI command, `tests/test_command.py`.
+4. **Docs** — `docs/configuration-reference.md` (field table + validation table)
+   and `configs/train_gw.yaml` if the canonical example should show it.
+5. **Contract check** — run
+   `python scripts/check_api_contract.py --package-path <this repo>`
+   until it passes.
+
+### Backward compatibility
+
+All new fields default to values that preserve existing behavior:
+`use_pose_refinement=False`, zero residuals, anchor camera 0, etc. Existing
+`TrainingConfig` instantiations with 78 fields continue to work; `run_training()`
+still forces `use_abs_grad_for_densification = True` and
+`mask_depth_normal = True` for `rasterizer == "ours"`.
 
 ## See also
 

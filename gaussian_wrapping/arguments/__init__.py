@@ -88,6 +88,17 @@ class OptimizationParams(ParamGroup):
         # self.opacity_lr = 0.05/2
         self.scaling_lr = 0.005
         self.rotation_lr = 0.001
+        # --- Pose refinement (VGGT-X style) ---
+        self.use_pose_refinement = False
+        self.pose_lr_init = 0.001
+        self.pose_lr_final = 0.00001
+        self.pose_lr_delay_mult = 0.01
+        self.pose_lr_max_steps = 30_000
+        self.pose_reg_lambda = 1e-4
+        self.pose_refine_from_iter = 0
+        self.pose_refine_until_iter = 30_000
+        self.freeze_poses_after_iter = 15_000
+        self.pose_reference_camera = 0
         self.percent_dense = 0.01
         self.lambda_dssim = 0.2
         self.densification_interval = 100

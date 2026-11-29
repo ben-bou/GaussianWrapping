@@ -136,6 +136,16 @@ No shorthands (no attribute names start with `_`).
 | `--appearance_network_lr` | float | `0.001` | Learning rate for the appearance network (used with `--decoupled_appearance`). |
 | `--gaussian_features_lr` | float | `0.025` | Learning rate for the learnable Gaussian features (normal field / SDF features; `0.05 / 2`). |
 | `--pgsr_appearance_lr` | float | `0.001` | Learning rate for PGSR-style exposure-compensation parameters (used with `--exposure_compensation`). |
+| `--use_pose_refinement` | bool | `False` | Enable per-camera pose refinement (VGGT-X style; 3 translation + 6D rotation residuals per camera) (`store_true`). |
+| `--pose_lr_init` | float | `0.001` | Initial learning rate for pose residual parameters. |
+| `--pose_lr_final` | float | `0.00001` | Final pose learning rate (exponential decay). |
+| `--pose_lr_delay_mult` | float | `0.01` | Delay multiplier of the pose LR scheduler. |
+| `--pose_lr_max_steps` | int | `30000` | Steps over which the pose LR decays. |
+| `--pose_reg_lambda` | float | `0.0001` | Weight of the per-camera pose residual penalty `λ·||ξ_i||²` added to the total loss. |
+| `--pose_refine_from_iter` | int | `0` | First iteration at which pose refinement is active. |
+| `--pose_refine_until_iter` | int | `30000` | Last iteration at which pose refinement is active. |
+| `--freeze_poses_after_iter` | int | `15000` | After this iteration, pose residuals are frozen and no longer updated. |
+| `--pose_reference_camera` | int | `0` | Index of the anchor camera whose pose is never optimized. |
 
 ### Pipeline parameters (`PipelineParams`)
 
@@ -244,6 +254,23 @@ No shorthands.
 | `--use_scale_loss` | bool | `False` | Add the PGSR minimum-scale regularization (mean of the smallest scale axis of visible Gaussians) (`store_true`). |
 | `--scale_loss_weight` | float | `100.0` | Weight of the minimum-scale loss. |
 | `--weight_by_img_grad` | bool | `False` | Weight the depth-normal loss per pixel by image-gradient magnitude, as in PGSR (`store_true`). |
+
+#### Pose refinement (VGGT-X style)
+
+Per-camera pose residuals (3D translation + 6D rotation) are optimized jointly with the Gaussians through the photometric loss. The base pose from VGGT-ω is kept fixed; the effective camera-to-world transform is `c2w_eff = c2w_base @ delta(ξ_i)` where `ξ_i = [ρ, φ]` is the learned residual. The 6D rotation representation (Zhou et al. 2019) is used to avoid singularities at small rotations. One reference camera is anchored (fixed pose).
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--use_pose_refinement` | bool | `False` | Enable per-camera pose refinement (`store_true`). |
+| `--pose_lr_init` | float | `0.001` | Initial learning rate for pose residual parameters. |
+| `--pose_lr_final` | float | `0.00001` | Final pose learning rate (exponential decay over `--pose_lr_max_steps`). |
+| `--pose_lr_delay_mult` | float | `0.01` | Delay multiplier of the pose LR scheduler. |
+| `--pose_lr_max_steps` | int | `30000` | Steps over which the pose LR decays. |
+| `--pose_reg_lambda` | float | `0.0001` | Weight of the per-camera pose residual penalty `λ·||ξ_i||²` added to the total loss. |
+| `--pose_refine_from_iter` | int | `0` | First iteration at which pose refinement is active. |
+| `--pose_refine_until_iter` | int | `30000` | Last iteration at which pose refinement is active. |
+| `--freeze_poses_after_iter` | int | `15000` | After this iteration, pose residuals are frozen (`requires_grad_(False)`). |
+| `--pose_reference_camera` | int | `0` | Index of the anchor camera whose pose is never optimized. |
 
 #### Logging
 

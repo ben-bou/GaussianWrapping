@@ -234,6 +234,17 @@ class TrainingConfig:
     opacity_lr: float = 0.05
     scaling_lr: float = 0.005
     rotation_lr: float = 0.001
+    # --- Pose refinement (VGGT-X style) ---
+    use_pose_refinement: bool = False
+    pose_lr_init: float = 0.001
+    pose_lr_final: float = 0.00001
+    pose_lr_delay_mult: float = 0.01
+    pose_lr_max_steps: int = 30_000
+    pose_reg_lambda: float = 1e-4
+    pose_refine_from_iter: int = 0
+    pose_refine_until_iter: int = 30_000
+    freeze_poses_after_iter: int = 15_000
+    pose_reference_camera: int = 0
     percent_dense: float = 0.01
     lambda_dssim: float = 0.2
     densification_interval: int = 100
@@ -375,6 +386,16 @@ def _optimization_params_from_config(config: TrainingConfig) -> SimpleNamespace:
         opacity_lr=config.opacity_lr,
         scaling_lr=config.scaling_lr,
         rotation_lr=config.rotation_lr,
+        use_pose_refinement=config.use_pose_refinement,
+        pose_lr_init=config.pose_lr_init,
+        pose_lr_final=config.pose_lr_final,
+        pose_lr_delay_mult=config.pose_lr_delay_mult,
+        pose_lr_max_steps=config.pose_lr_max_steps,
+        pose_reg_lambda=config.pose_reg_lambda,
+        pose_refine_from_iter=config.pose_refine_from_iter,
+        pose_refine_until_iter=config.pose_refine_until_iter,
+        freeze_poses_after_iter=config.freeze_poses_after_iter,
+        pose_reference_camera=config.pose_reference_camera,
         percent_dense=config.percent_dense,
         lambda_dssim=config.lambda_dssim,
         densification_interval=config.densification_interval,

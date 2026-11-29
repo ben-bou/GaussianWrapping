@@ -34,7 +34,7 @@ __version__ = "1.0.0"
 
 ```python
 @dataclass
-class TrainingConfig:  # 78 fields
+class TrainingConfig:  # 89 fields
     ...
 ```
 
@@ -86,6 +86,21 @@ point in `gaussian_wrapping.train`.
 | `appearance_network_lr` | `float` | `0.001` | Learning rate for the appearance MLP (`decoupled_appearance`). |
 | `gaussian_features_lr` | `float` | `0.05 / 2.0` | Learning rate for the learnable Gaussian features used by the normal field. |
 | `pgsr_appearance_lr` | `float` | `0.001` | Learning rate for the per-camera exposure-compensation parameters (PGSR-style). |
+
+### Pose refinement fields (10)
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `use_pose_refinement` | `bool` | `False` | Enable per-camera pose refinement (VGGT-X style). When `False`, all pose residuals are `None` and training is unchanged. |
+| `pose_lr_init` | `float` | `0.001` | Initial learning rate for the per-camera pose residual parameters (3 translation + 6D rotation). |
+| `pose_lr_final` | `float` | `0.00001` | Final pose learning rate (exponential decay over `pose_lr_max_steps`). |
+| `pose_lr_delay_mult` | `float` | `0.01` | Delay multiplier of the pose LR scheduler. |
+| `pose_lr_max_steps` | `int` | `30_000` | Steps over which the pose LR decays. |
+| `pose_reg_lambda` | `float` | `1e-4` | Weight of the per-camera pose residual penalty `λ·||ξ_i||²` added to the total loss. |
+| `pose_refine_from_iter` | `int` | `0` | First iteration at which pose refinement is active (residuals applied before rendering). |
+| `pose_refine_until_iter` | `int` | `30_000` | Last iteration at which pose refinement is active. |
+| `freeze_poses_after_iter` | `int` | `15_000` | After this iteration, pose residuals are frozen (`requires_grad_(False)`) and no longer updated. |
+| `pose_reference_camera` | `int` | `0` | Index of the anchor camera whose pose is never optimized (`pose_residual = None`). |
 
 ### Pipeline fields (3)
 
