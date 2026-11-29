@@ -487,6 +487,24 @@ def log_normal_field_training_progress(
             if milo_config["enforce_occupied_centers"]:
                 postfix_dict["MiOccLoss"] = f"{ema_occupied_centers_loss_for_log:.{7}f}"
         postfix_dict["N_Gauss"] = f"{gaussians._xyz.shape[0]}"
+
+        # ---Pose residual metrics for wandb---
+        if args.use_pose_refinement:
+            residuals = [
+                cam.pose_residual
+                for cam in scene.getTrainCameras()
+                if cam.pose_residual is not None
+            ]
+            if residuals:
+                stacked = torch.stack(residuals)  # (N_cams, 9)
+                trans = stacked[:, :3]            # (N_cams, 3)
+                rot = stacked[:, 3:9]             # (N_cams, 6)
+                trans_norms = trans.norm(dim=-1)  # (N_cams,)
+                rot_norms = rot.norm(dim=-1)      # (N_cams,)
+                postfix_dict["PoseResidual/translation_mean"] = f"{trans_norms.mean().item():.7f}"
+                postfix_dict["PoseResidual/translation_max"] = f"{trans_norms.max().item():.7f}"
+                postfix_dict["PoseResidual/rotation_mean"] = f"{rot_norms.mean().item():.7f}"
+                postfix_dict["PoseResidual/rotation_max"] = f"{rot_norms.max().item():.7f}"
         progress_bar.set_postfix(postfix_dict)
         progress_bar.update(10)
 

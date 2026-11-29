@@ -1010,6 +1010,190 @@ def main(argv=None):
     time_total=time_end-time_start
     print('Training time: %fs'%(time_total))
 
+    # ---Phase 2: Test view pose alignment (VGGT-X style)---
+    if args.pose_alignment:
+        print("[INFO] Starting test view pose alignment (Phase 2).")
+
+        # Recreate background (same logic as training)
+        bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
+        bg = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
+
+        # Lazy imports for alignment losses
+        from gaussian_wrapping.utils.loss_utils import l1_loss
+        from fused_ssim import fused_ssim
+        from gaussian_wrapping.utils.general_utils import get_expon_lr_func
+
+        # Save original camera lists
+        original_train_cameras = scene.getTrainCameras().copy()
+        original_test_cameras = scene.getTestCameras().copy()
+
+        # Swap: test cameras become training cameras for alignment
+        scene.train_cameras[1.0] = original_test_cameras
+
+        # Set up pose residuals on test cameras (now training)
+        pose_params = []
+        for i, cam in enumerate(scene.getTrainCameras()):
+            if i == args.pose_alignment_reference_camera:
+                cam.pose_residual = None  # anchor
+                cam.pose_refinement_enabled = False
+            else:
+                cam.pose_residual = nn.Parameter(
+                    torch.zeros(9, device=cam.data_device)
+                )
+                cam.pose_refinement_enabled = True
+                pose_params.append(cam.pose_residual)
+
+        # Freeze all Gaussian parameters except pose residuals
+        for param_group in gaussians.optimizer.param_groups:
+            if param_group['name'] != 'pose_residual_alignment':
+                param_group['lr'] = 0.0
+
+        # Add pose alignment param group
+        if pose_params:
+            gaussians.optimizer.add_param_group(
+                {'params': pose_params, 'lr': args.pose_alignment_lr_init, 'name': 'pose_residual_alignment'}
+            )
+            pose_scheduler_args = get_expon_lr_func(
+                lr_init=args.pose_alignment_lr_init,
+                lr_final=args.pose_alignment_lr_final,
+                lr_delay_mult=args.pose_lr_delay_mult,
+                max_steps=args.pose_alignment_lr_max_steps,
+            )
+        else:
+            pose_scheduler_args = None
+
+        # Alignment loop with logging (mirrors Phase 1)
+        from tqdm import tqdm
+        alignment_bar = tqdm(
+            range(1, args.pose_alignment_iterations + 1),
+            desc="Pose alignment"
+        )
+        ema_alignment_loss_for_log = 0.0
+        ema_pose_reg_for_log = 0.0
+
+        for alignment_iter in alignment_bar:
+            # Select random test camera (now in train_cameras)
+            _random_view_idx = randint(0, len(scene.getTrainCameras()) - 1)
+            viewpoint_cam = scene.getTrainCameras()[_random_view_idx]
+
+            # Apply pose residual before rendering
+            viewpoint_cam.apply_pose_residual()
+
+            # Render
+            render_pkg = render_fn(
+                viewpoint_cam, gaussians, pipe, bg,
+                require_coord=False,
+                require_depth=False,
+            )
+            image = render_pkg["render"]
+
+            # GT image (3-channel RGB)
+            gt_image = viewpoint_cam.original_image.cuda()[0:3, :, :]
+            if viewpoint_cam.gt_mask is not None:
+                alpha_mask = viewpoint_cam.gt_mask.cuda()
+                gt_image = gt_image * alpha_mask + bg.unsqueeze(-1).unsqueeze(-1) * (1.0 - alpha_mask)
+
+            # Photometric loss only (no regularizers)
+            Ll1 = l1_loss(image, gt_image)
+            ssim_value = fused_ssim(image.unsqueeze(0), gt_image.unsqueeze(0), padding="valid")
+            loss = (1.0 - opt.lambda_dssim) * Ll1 + opt.lambda_dssim * (1.0 - ssim_value)
+
+            # Pose residual penalty
+            pose_reg = 0.0
+            for cam in scene.getTrainCameras():
+                if cam.pose_residual is not None:
+                    pose_reg = pose_reg + (cam.pose_residual ** 2).sum()
+            loss = loss + args.pose_alignment_reg_lambda * pose_reg
+
+            # EMA smoothing (same 0.4/0.6 factor as Phase 1)
+            ema_alignment_loss_for_log = 0.4 * loss.item() + 0.6 * ema_alignment_loss_for_log
+            ema_pose_reg_for_log = 0.4 * pose_reg.item() + 0.6 * ema_pose_reg_for_log
+
+            # Progress bar postfix (mirrors Phase 1)
+            postfix_dict = {
+                "AlignLoss": f"{ema_alignment_loss_for_log:.7f}",
+                "PoseReg": f"{ema_pose_reg_for_log:.7f}",
+            }
+            alignment_bar.set_postfix(postfix_dict)
+            alignment_bar.update(1)
+
+            # Wandb logging every log_interval (mirrors Phase 1)
+            if WANDB_FOUND and args.log_interval is not None and alignment_iter % args.log_interval == 0:
+                wandb_log_dict = {
+                    "Alignment/Loss": ema_alignment_loss_for_log,
+                    "Alignment/PoseReg": ema_pose_reg_for_log,
+                }
+
+                # Pose residual norms (same as Phase 1's PoseResidual/* logging)
+                residuals = [
+                    cam.pose_residual
+                    for cam in scene.getTrainCameras()
+                    if cam.pose_residual is not None
+                ]
+                if residuals:
+                    stacked = torch.stack(residuals)
+                    trans_norms = stacked[:, :3].norm(dim=-1)
+                    rot_norms = stacked[:, 3:9].norm(dim=-1)
+                    wandb_log_dict["PoseResidual/translation_mean"] = trans_norms.mean().item()
+                    wandb_log_dict["PoseResidual/translation_max"] = trans_norms.max().item()
+                    wandb_log_dict["PoseResidual/rotation_mean"] = rot_norms.mean().item()
+                    wandb_log_dict["PoseResidual/rotation_max"] = rot_norms.max().item()
+
+                # Log images (Rendered RGB vs GT RGB)
+                wandb_log_images_dict = {
+                    "Alignment/Rendered RGB": wandb.Image(
+                        image.detach().cpu().numpy(),
+                        caption=f"Rendered RGB iter {alignment_iter}"
+                    ),
+                    "Alignment/GT RGB": wandb.Image(
+                        gt_image.detach().cpu().numpy(),
+                        caption=f"GT RGB iter {alignment_iter}"
+                    ),
+                }
+                run.log(wandb_log_dict, step=alignment_iter)
+                run.log(wandb_log_images_dict, step=alignment_iter)
+
+            # Backward + step ONLY pose optimizer
+            loss.backward()
+            if alignment_iter < args.pose_alignment_iterations:
+                gaussians.optimizer.step()
+                gaussians.optimizer.zero_grad(set_to_none=True)
+
+                # LR decay
+                if pose_scheduler_args is not None:
+                    lr = pose_scheduler_args(alignment_iter)
+                    for param_group in gaussians.optimizer.param_groups:
+                        if param_group['name'] == 'pose_residual_alignment':
+                            param_group['lr'] = lr
+
+        alignment_bar.close()
+
+        # Save refined poses
+        save_path = args.pose_alignment_save_path or args.model_path
+        os.makedirs(save_path, exist_ok=True)
+        refined_poses = {}
+        for cam in scene.getTrainCameras():  # these are the test cameras
+            if cam.pose_residual is not None:
+                refined_poses[cam.image_name] = {
+                    'world_view_transform': cam.world_view_transform.detach().clone(),
+                    'camera_center': cam.camera_center.detach().clone(),
+                    'pose_residual': cam.pose_residual.detach().clone(),
+                }
+            else:
+                refined_poses[cam.image_name] = {
+                    'world_view_transform': cam.base_world_view_transform.clone(),
+                    'camera_center': cam.camera_center.detach().clone(),
+                    'pose_residual': None,
+                }
+        torch.save(refined_poses, os.path.join(save_path, "refined_poses.pt"))
+        print(f"[INFO] Saved refined poses to {os.path.join(save_path, 'refined_poses.pt')}")
+
+        # Restore original camera lists
+        scene.train_cameras[1.0] = original_train_cameras
+        scene.test_cameras[1.0] = original_test_cameras
+
+        print("[INFO] Test view pose alignment complete.")
+
     time_txt_path=os.path.join(args.model_path, r'time.txt')
     with open(time_txt_path, 'w') as f:  
         f.write(str(time_total)) 

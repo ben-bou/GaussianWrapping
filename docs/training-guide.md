@@ -217,6 +217,62 @@ If you resume from a checkpoint, pose residuals are re-initialized to zero (the
 base VGGT-ω pose is used). Saving/restoring pose state across checkpoints is an
 optional downstream extension.
 
+### Phase 2: Test view pose alignment (VGGT-X style)
+
+When `pose_alignment_enabled` is true, a second optimization phase runs after
+main Gaussian training completes. It follows VGGT-X's test view alignment
+workflow: the test set is swapped into the training position, all Gaussian
+parameters are frozen, and only the per-camera pose residuals are optimized
+against the frozen Gaussians using the photometric loss.
+
+#### Purpose
+
+The poses of test views are not optimized during main training. Phase 2 aligns
+them to the trained Gaussians for objective evaluation, matching VGGT-X's
+separate test alignment phase (`colmap_pose_opt_mcmc_test.yaml`).
+
+#### Camera swap (`train_on_test`)
+
+The test cameras replace the training cameras in `scene.train_cameras` for the
+duration of alignment. Pose residuals are initialized to zero on all test
+cameras except the anchor (`pose_alignment_reference_camera`, default `0`),
+which is fixed. After alignment, the original camera lists are restored.
+
+#### Freezing Gaussians
+
+All Gaussian parameter learning rates are set to 0.0. Densification, pruning,
+opacity reset, mip filter updates, and all regularizers are disabled. Only the
+pose residual param group (`"pose_residual_alignment"`) is stepped.
+
+#### Loss
+
+The alignment loss is the photometric loss only:
+
+```
+loss = (1 - lambda_dssim) * L1 + lambda_dssim * (1 - SSIM)
+```
+
+plus the same weak quadratic pose residual penalty:
+
+```
+loss += pose_alignment_reg_lambda · Σ_i ||ξ_i||²
+```
+
+#### Schedule
+
+- Pose refinement is active for `pose_alignment_iterations` iterations.
+- The pose learning rate decays exponentially from
+  `pose_alignment_lr_init` to `pose_alignment_lr_final` over
+  `pose_alignment_lr_max_steps` steps.
+- No densification or Gaussian structural changes occur.
+
+#### Output
+
+Refined poses are saved to `refined_poses.pt` in `model_path` (or
+`pose_alignment_save_path` if set). The file contains a dict keyed by camera
+image name, with `world_view_transform`, `camera_center`, and `pose_residual`
+for each camera.
+
 ### Densification and pruning (before `densify_until_iter`)
 
 - Statistics accumulate every iteration
@@ -282,6 +338,7 @@ A completed run leaves in `model_path`:
 | `point_cloud/iteration_<N>/point_cloud.ply` | training loop at `save_iterations` (+ final iteration) | Trained Gaussians |
 | `chkpnt<N>.pth` | training loop at `checkpoint_iterations` | Full optimizer/model state for resuming |
 | `time.txt` | CLI `main()` / `run_training` | Wall-clock training duration in seconds |
+| `refined_poses.pt` | Phase 2 pose alignment | Refined test camera poses (world_view_transform, camera_center, pose_residual) — only when `pose_alignment_enabled=True` |
 | `run_manifest.json` | downstream `GW_experiments` harness only | Reproducibility record (not written by this package) |
 
 The `GW_experiments` harness validates the first five artifacts (plus
@@ -328,21 +385,21 @@ gw-train -s <DATASET> -m <OUTPUT> \
 
 ## Downstream changes (`GW_experiments`)
 
-Because `use_pose_refinement` and its 9 companion fields are added to
-`gaussian_wrapping.api.TrainingConfig` (now 89 fields, up from 78), the
-downstream `GW_experiments` harness must be updated to keep the API contract
-intact. The contract test
+Because `use_pose_refinement` and its 9 companion fields, plus the 8 pose
+alignment fields, are added to `gaussian_wrapping.api.TrainingConfig` (now 97
+fields, up from 78), the downstream `GW_experiments` harness must be updated
+to keep the API contract intact. The contract test
 `tests/test_config.py::test_package_training_config_fields_match` asserts that
 `TrainConfig.to_package_kwargs()` produces exactly the field set of
 `TrainingConfig`.
 
 ### Required changes in `GW_experiments`
 
-1. **`utils/config.py`** — add the 10 pose-refinement fields to the appropriate
-   group dataclass with defaults matching the CLI defaults; extend
-   `TrainConfig.validate()` if any need range/consistency checks (dotted-path
-   errors with `hint=`); add them to `to_package_kwargs()` under the matching
-   comment section.
+1. **`utils/config.py`** — add the 18 pose-related fields (9 pose refinement +
+   8 pose alignment) to the appropriate group dataclass with defaults matching
+   the CLI defaults; extend `TrainConfig.validate()` if any need
+   range/consistency checks (dotted-path errors with `hint=`); add them to
+   `to_package_kwargs()` under the matching comment section.
 2. **`utils/command.py`** — map each field to the package CLI flag (booleans →
    `--flag`/`--no-flag`; floats/ints → direct mapping) or add it to
    `NON_CLI_FIELDS`. The meta-test
@@ -359,10 +416,14 @@ intact. The contract test
 ### Backward compatibility
 
 All new fields default to values that preserve existing behavior:
-`use_pose_refinement=False`, zero residuals, anchor camera 0, etc. Existing
-`TrainingConfig` instantiations with 78 fields continue to work; `run_training()`
-still forces `use_abs_grad_for_densification = True` and
-`mask_depth_normal = True` for `rasterizer == "ours"`.
+`use_pose_refinement=False`, `pose_alignment_enabled=False`, zero residuals,
+anchor camera 0, etc. Existing `TrainingConfig` instantiations with 78 fields
+continue to work; `run_training()` still forces
+`use_abs_grad_for_densification = True` and `mask_depth_normal = True` for
+`rasterizer == "ours"`.
+
+When `pose_alignment_enabled=True`, the original train/test camera lists are
+restored after alignment, so the `Scene` object is left in a consistent state.
 
 ## See also
 

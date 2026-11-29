@@ -272,6 +272,25 @@ Per-camera pose residuals (3D translation + 6D rotation) are optimized jointly w
 | `--freeze_poses_after_iter` | int | `15000` | After this iteration, pose residuals are frozen (`requires_grad_(False)`). |
 | `--pose_reference_camera` | int | `0` | Index of the anchor camera whose pose is never optimized. |
 
+#### Pose alignment (VGGT-X test view alignment)
+
+Phase 2 runs after main Gaussian training completes. It swaps the test set into
+the training position, freezes all Gaussian parameters, and optimizes only the
+per-camera pose residuals (3 translation + 6D rotation) against the frozen
+Gaussians using the photometric loss. Refined poses are saved to
+`refined_poses.pt` in `model_path` (or `--pose_alignment_save_path`).
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--pose_alignment` | bool (`--flag`/`--no-flag`) | `False` | Enable test view pose alignment after training (`store_true`/`store_false`). |
+| `--pose_alignment_iterations` | int | `5000` | Number of alignment iterations. |
+| `--pose_alignment_lr_init` | float | `0.0001` | Initial learning rate for pose residuals during alignment. |
+| `--pose_alignment_lr_final` | float | `0.00001` | Final pose learning rate (exponential decay). |
+| `--pose_alignment_lr_max_steps` | int | `5000` | Steps over which the pose LR decays during alignment. |
+| `--pose_alignment_reg_lambda` | float | `0.0001` | Weight of the per-camera pose residual penalty `λ·||ξ_i||²` during alignment. |
+| `--pose_alignment_reference_camera` | int | `0` | Index of the anchor camera within the test set whose pose is never optimized. |
+| `--pose_alignment_save_path` | str | `None` | Directory to save `refined_poses.pt`; defaults to `model_path`. |
+
 #### Logging
 
 | Flag | Type | Default | Description |

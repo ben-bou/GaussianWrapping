@@ -99,6 +99,15 @@ class OptimizationParams(ParamGroup):
         self.pose_refine_until_iter = 30_000
         self.freeze_poses_after_iter = 15_000
         self.pose_reference_camera = 0
+        # --- Pose alignment (VGGT-X test view alignment) ---
+        self.pose_alignment_enabled = False
+        self.pose_alignment_iterations = 5_000
+        self.pose_alignment_lr_init = 1e-4
+        self.pose_alignment_lr_final = 1e-5
+        self.pose_alignment_lr_max_steps = 5_000
+        self.pose_alignment_reg_lambda = 1e-4
+        self.pose_alignment_reference_camera = 0
+        self.pose_alignment_save_path = None
         self.percent_dense = 0.01
         self.lambda_dssim = 0.2
         self.densification_interval = 100

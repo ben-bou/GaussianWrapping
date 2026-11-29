@@ -34,7 +34,7 @@ __version__ = "1.0.0"
 
 ```python
 @dataclass
-class TrainingConfig:  # 89 fields
+class TrainingConfig:  # 97 fields
     ...
 ```
 
@@ -100,7 +100,20 @@ point in `gaussian_wrapping.train`.
 | `pose_refine_from_iter` | `int` | `0` | First iteration at which pose refinement is active (residuals applied before rendering). |
 | `pose_refine_until_iter` | `int` | `30_000` | Last iteration at which pose refinement is active. |
 | `freeze_poses_after_iter` | `int` | `15_000` | After this iteration, pose residuals are frozen (`requires_grad_(False)`) and no longer updated. |
-| `pose_reference_camera` | `int` | `0` | Index of the anchor camera whose pose is never optimized (`pose_residual = None`). |
+| `pose_reference_camera` | `int` | `0` | Index of the anchor camera whose pose is never optimized. |
+
+### Pose alignment fields (8)
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `pose_alignment_enabled` | `bool` | `False` | Enable Phase 2 test view pose alignment after main training (VGGT-X style). |
+| `pose_alignment_iterations` | `int` | `5_000` | Number of alignment iterations. |
+| `pose_alignment_lr_init` | `float` | `1e-4` | Initial learning rate for pose residuals during alignment. |
+| `pose_alignment_lr_final` | `float` | `1e-5` | Final pose learning rate (exponential decay). |
+| `pose_alignment_lr_max_steps` | `int` | `5_000` | Steps over which the pose LR decays during alignment. |
+| `pose_alignment_reg_lambda` | `float` | `1e-4` | Weight of the per-camera pose residual penalty `λ·||ξ_i||²` during alignment. |
+| `pose_alignment_reference_camera` | `int` | `0` | Index of the anchor camera within the test set whose pose is never optimized. |
+| `pose_alignment_save_path` | `Optional[str]` | `None` | Directory to save `refined_poses.pt`; defaults to `model_path`. |
 
 ### Pipeline fields (3)
 
@@ -217,8 +230,12 @@ corresponding flags. Step by step it:
    redirection), optional GUI server (`network_gui.init(ip, port)` with a random
    port when `port == -1`), `torch.autograd.set_detect_anomaly(config.detect_anomaly)`.
 8. Runs the training loop, timing it with `torch.cuda.synchronize()` brackets.
-9. Writes `<model_path>/time.txt` containing the wall-clock training duration.
-10. Returns a `TrainingResult`.
+9. Optionally runs Phase 2 test view pose alignment (when
+   `pose_alignment_enabled=True`): swaps test cameras into the training
+   position, freezes all Gaussian parameters, optimizes only pose residuals,
+   and saves `refined_poses.pt`.
+10. Writes `<model_path>/time.txt` containing the wall-clock training duration.
+11. Returns a `TrainingResult`.
 
 ## `TrainingResult`
 
