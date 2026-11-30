@@ -527,18 +527,17 @@ class GaussianModel:
         )
 
         # Copy all parameters as new Parameters (gradients flow through)
-        new_gaussians._xyz = nn.Parameter(
-            (R_eff @ self._xyz.T).T + t_eff  # (N, 3)
-        )
-        new_gaussians._features_dc = nn.Parameter(self._features_dc.clone())
-        new_gaussians._features_rest = nn.Parameter(self._features_rest.clone())
-        new_gaussians._opacity = nn.Parameter(self._opacity.clone())
-        new_gaussians._scaling = nn.Parameter(self._scaling.clone())
+        new_gaussians._xyz = (R_eff @ self._xyz.T).T + t_eff  # (N, 3)
+        
+        new_gaussians._features_dc = self._features_dc.clone()
+        new_gaussians._features_rest = self._features_rest.clone()
+        new_gaussians._opacity = self._opacity.clone()
+        new_gaussians._scaling = self._scaling.clone()
 
         # Rotate Gaussian rotations by R_eff
         current_rots = build_rotation(self._rotation)  # (N, 3, 3)
         new_rots = R_eff.unsqueeze(0) @ current_rots   # (N, 3, 3)
-        new_gaussians._rotation = nn.Parameter(matrix_to_quaternion(new_rots))
+        new_gaussians._rotation = matrix_to_quaternion(new_rots)
 
         # Copy other attributes
         new_gaussians.max_radii2D = self.max_radii2D.clone()

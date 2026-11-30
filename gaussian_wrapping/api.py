@@ -118,7 +118,7 @@ class GaussianWrappingScene:
         else:
             raise ValueError(f"Unknown rasterizer: {rasterizer}")
         
-        return render_fn(camera, self.gaussians, pipeline, background, scaling_modifier, override_color)
+        return render_fn(camera, self.gaussians.with_residual(camera), pipeline, background, scaling_modifier, override_color)
 
     def render_all(
         self,
