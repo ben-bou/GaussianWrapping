@@ -90,7 +90,7 @@ class Camera(nn.Module):
         rot = rotation_6d_to_matrix(drot.unsqueeze(0)).squeeze(0)  # (3, 3)
 
         # Build delta transform (camera-to-world convention)
-        delta = torch.eye(4, device=self.data_device, dtype=self.world_view_transform.dtype)
+        delta = torch.eye(4, device=self.world_view_transform.device, dtype=self.world_view_transform.dtype)
         delta[:3, :3] = rot
         delta[:3, 3] = dx
 

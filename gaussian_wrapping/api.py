@@ -18,6 +18,11 @@ from gaussian_wrapping.scene import Scene, GaussianModel
 from gaussian_wrapping.arguments import ModelParams, PipelineParams, OptimizationParams
 from gaussian_wrapping.gaussian_renderer import render_imp, render_simp
 
+try:
+    import wandb
+    WANDB_FOUND = True
+except ImportError:
+    WANDB_FOUND = False
 
 class GaussianWrappingScene:
     """High-level wrapper around Scene + GaussianModel for easy programmatic use."""
