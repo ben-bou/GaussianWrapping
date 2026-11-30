@@ -137,7 +137,7 @@ def training(
                 cam.pose_refinement_enabled = False
             else:
                 cam.pose_residual = nn.Parameter(
-                    torch.zeros(9, device=cam.data_device)
+                    torch.zeros(9, device=cam.world_view_transform.device)
                 )
                 cam.pose_refinement_enabled = True
                 pose_params.append(cam.pose_residual)
