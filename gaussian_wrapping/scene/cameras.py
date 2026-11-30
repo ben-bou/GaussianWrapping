@@ -93,7 +93,7 @@ class Camera(nn.Module):
         # Build delta transform (camera-to-world convention)
         delta = torch.cat([
             torch.cat([rot, dx.unsqueeze(-1)], dim=1),
-            torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=self.data_device, dtype=self.world_view_transform.dtype)
+            torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=rot.device, dtype=rot.dtype)
         ], dim=0)
 
         # Base world-to-view (4, 4)
