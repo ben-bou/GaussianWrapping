@@ -3,7 +3,7 @@
 # GRAPHDECO research group, https://team.inria.fr/graphdeco
 # All rights reserved.
 #
-# This software is free for non-commercial, research and evaluation use 
+# This software is free for non-commercial, research and evaluation use
 # under the terms of the LICENSE.md file.
 #
 # For inquiries contact  george.drettakis@inria.fr
@@ -87,7 +87,8 @@ class Camera(nn.Module):
         drot = self.pose_residual[3:9]   # (6,) rotation delta in 6D representation
 
         # Build delta rotation from 6D representation
-        rot = rotation_6d_to_matrix(drot.unsqueeze(0)).squeeze(0)  # (3, 3)
+        identity_6d = torch.tensor([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], device=drot.device, dtype=drot.dtype)
+        rot = rotation_6d_to_matrix((drot + identity_6d).unsqueeze(0)).squeeze(0) # (3, 3)
 
         # Build delta transform (camera-to-world convention)
         delta = torch.eye(4, device=self.world_view_transform.device, dtype=self.world_view_transform.dtype)
@@ -119,7 +120,7 @@ class Camera(nn.Module):
 class MiniCam:
     def __init__(self, width, height, fovy, fovx, znear, zfar, world_view_transform, full_proj_transform):
         self.image_width = width
-        self.image_height = height    
+        self.image_height = height
         self.FoVy = fovy
         self.FoVx = fovx
         self.znear = znear
@@ -128,4 +129,3 @@ class MiniCam:
         self.full_proj_transform = full_proj_transform
         view_inv = torch.inverse(self.world_view_transform)
         self.camera_center = view_inv[3][:3]
-
