@@ -160,8 +160,20 @@ def training(
     if args.dense_gaussians:
         print("[INFO] Using dense Gaussians.")
     if checkpoint:
-        (model_params, first_iter) = torch.load(checkpoint)
+        checkpoint_data = torch.load(checkpoint)
+        if len(checkpoint_data) == 3:
+            model_params, first_iter, pose_state = checkpoint_data
+        else:
+            model_params, first_iter = checkpoint_data
+            pose_state = {}
         gaussians.restore(model_params, opt)
+
+        # Restore pose residuals to matching cameras
+        if pose_state:
+            for cam in scene.getTrainCameras():
+                if cam.uid in pose_state:
+                    cam.pose_residual = nn.Parameter(pose_state[cam.uid].to(cam.data_device))
+                    cam.pose_refinement_enabled = True
         if args.use_normal_field:
             if first_iter > normal_field_config["start_iter"]:
                 normal_field_config["start_iter"] = first_iter + 1
@@ -537,6 +549,14 @@ def training(
         # ---Backward pass---
         loss.backward()
 
+        if args.use_pose_refinement:
+            for cam in scene.getTrainCameras():
+                if cam.pose_residual is not None:
+                    print(f"pose_residual.grad: {cam.pose_residual.grad}")
+                    print(f"world_view_transform.grad_fn: {cam.world_view_transform.grad_fn}")
+                    break
+
+
         iter_end.record()
 
         with torch.no_grad():
@@ -765,7 +785,8 @@ def training(
             # ---Save checkpoint---
             if (iteration in checkpoint_iterations):
                 print("\n[ITER {}] Saving Checkpoint".format(iteration))
-                torch.save((gaussians.capture(), iteration), scene.model_path + "/chkpnt" + str(iteration) + ".pth")  
+                pose_state = {cam.uid: cam.pose_residual.detach().clone() for cam in scene.getTrainCameras() if cam.pose_residual is not None}
+                torch.save((gaussians.capture(), iteration, pose_state), scene.model_path + "/chkpnt" + str(iteration) + ".pth")  
                 
         if iteration % 100 == 0:
             torch.cuda.empty_cache()
