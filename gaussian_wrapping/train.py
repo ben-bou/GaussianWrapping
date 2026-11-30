@@ -142,19 +142,16 @@ def training(
                 cam.pose_refinement_enabled = True
                 pose_params.append(cam.pose_residual)
         if pose_params:
-            gaussians.optimizer.add_param_group(
-                {'params': pose_params, 'lr': args.pose_lr_init, 'name': 'pose_residual'}
-            )
-            pose_scheduler_args = get_expon_lr_func(
-                lr_init=args.pose_lr_init,
-                lr_final=args.pose_lr_final,
-                lr_delay_mult=args.pose_lr_delay_mult,
-                max_steps=args.pose_lr_max_steps,
+            pose_optimizer = torch.optim.Adam(pose_params, lr=args.pose_lr_init, eps=1e-15)
+            pose_scheduler = torch.optim.lr_scheduler.ExponentialLR(
+                optimizer=pose_optimizer,
+                gamma=(args.pose_lr_final / args.pose_lr_init) ** (1.0 / args.pose_lr_max_steps),
             )
         else:
-            pose_scheduler_args = None
+            pose_scheduler = None
     else:
-        pose_scheduler_args = None
+        pose_optimizer = None
+        pose_scheduler = None
     ema_pose_reg_loss_for_log = 0.0
 
     if args.use_normal_field:
@@ -746,14 +743,18 @@ def training(
                 else:
                     visible = radii>0
                     gaussians.optimizer.step(visible, radii.shape[0])
+
+                # ---Pose optimizer step---
+                if pose_optimizer is not None and iteration >= args.pose_refine_from_iter and iteration < args.pose_refine_until_iter:
+                    pose_optimizer.step()
+
                 gaussians.optimizer.zero_grad(set_to_none = True)
+                if pose_optimizer is not None:
+                    pose_optimizer.zero_grad(set_to_none=True)
 
                 # ---Pose LR scheduling---
-                if pose_scheduler_args is not None and iteration >= args.pose_refine_from_iter:
-                    lr = pose_scheduler_args(iteration)
-                    for param_group in gaussians.optimizer.param_groups:
-                        if param_group['name'] == 'pose_residual':
-                            param_group['lr'] = lr
+                if pose_scheduler is not None and iteration >= args.pose_refine_from_iter and iteration < args.pose_refine_until_iter:
+                    pose_scheduler.step()
 
                 # ---Freeze poses after threshold---
                 if iteration >= args.freeze_poses_after_iter:
@@ -1043,24 +1044,20 @@ def main(argv=None):
                 cam.pose_refinement_enabled = True
                 pose_params.append(cam.pose_residual)
 
-        # Freeze all Gaussian parameters except pose residuals
+        # Freeze all Gaussian parameters
         for param_group in gaussians.optimizer.param_groups:
-            if param_group['name'] != 'pose_residual_alignment':
-                param_group['lr'] = 0.0
+            param_group['lr'] = 0.0
 
-        # Add pose alignment param group
+        # Add pose alignment optimizer (separate from Gaussian optimizer)
         if pose_params:
-            gaussians.optimizer.add_param_group(
-                {'params': pose_params, 'lr': args.pose_alignment_lr_init, 'name': 'pose_residual_alignment'}
-            )
-            pose_scheduler_args = get_expon_lr_func(
-                lr_init=args.pose_alignment_lr_init,
-                lr_final=args.pose_alignment_lr_final,
-                lr_delay_mult=args.pose_lr_delay_mult,
-                max_steps=args.pose_alignment_lr_max_steps,
+            pose_optimizer = torch.optim.Adam(pose_params, lr=args.pose_alignment_lr_init, eps=1e-15)
+            pose_scheduler = torch.optim.lr_scheduler.ExponentialLR(
+                optimizer=pose_optimizer,
+                gamma=(args.pose_alignment_lr_final / args.pose_alignment_lr_init) ** (1.0 / args.pose_alignment_lr_max_steps),
             )
         else:
-            pose_scheduler_args = None
+            pose_optimizer = None
+            pose_scheduler = None
 
         # Alignment loop with logging (mirrors Phase 1)
         from tqdm import tqdm
@@ -1156,15 +1153,12 @@ def main(argv=None):
             # Backward + step ONLY pose optimizer
             loss.backward()
             if alignment_iter < args.pose_alignment_iterations:
-                gaussians.optimizer.step()
-                gaussians.optimizer.zero_grad(set_to_none=True)
+                pose_optimizer.step()
+                pose_optimizer.zero_grad(set_to_none=True)
 
                 # LR decay
-                if pose_scheduler_args is not None:
-                    lr = pose_scheduler_args(alignment_iter)
-                    for param_group in gaussians.optimizer.param_groups:
-                        if param_group['name'] == 'pose_residual_alignment':
-                            param_group['lr'] = lr
+                if pose_scheduler is not None:
+                    pose_scheduler.step()
 
         alignment_bar.close()
 
