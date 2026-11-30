@@ -588,12 +588,9 @@ def run_training(config: TrainingConfig) -> TrainingResult:
             _random_view_idx = randint(0, len(scene.getTrainCameras()) - 1)
             viewpoint_cam = scene.getTrainCameras()[_random_view_idx]
 
-            # Apply pose residual before rendering
-            viewpoint_cam.apply_pose_residual()
-
             # Render
             render_pkg = render_fn(
-                viewpoint_cam, gaussians, pipe, bg,
+                viewpoint_cam, gaussians.with_residual(viewpoint_cam), pipe, bg,
                 require_coord=False,
                 require_depth=False,
             )

@@ -320,10 +320,6 @@ def training(
 
         bg = torch.rand((3), device="cuda") if opt.random_background else background
 
-        # ---Apply pose residual before rendering---
-        if args.use_pose_refinement and iteration >= args.pose_refine_from_iter:
-            viewpoint_cam.apply_pose_residual()
-            
         reg_kick_on = iteration >= args.regularization_from_iter
         normal_field_kick_on = args.use_normal_field and (iteration >= normal_field_config["start_iter"])
         depth_order_kick_on = args.depth_order
@@ -345,7 +341,7 @@ def training(
         # If depth-normal regularization or normal field regularization are active,
         # we use the rasterizer compatible with depth and normal rendering.
         render_pkg = render_fn(
-            viewpoint_cam, gaussians, pipe, bg,
+            viewpoint_cam, gaussians.with_residual(viewpoint_cam), pipe, bg,
             require_coord=False, 
             require_depth=render_depth_in_forward_pass,
         )
@@ -1094,12 +1090,9 @@ def main(argv=None):
             _random_view_idx = randint(0, len(scene.getTrainCameras()) - 1)
             viewpoint_cam = scene.getTrainCameras()[_random_view_idx]
 
-            # Apply pose residual before rendering
-            viewpoint_cam.apply_pose_residual()
-
             # Render
             render_pkg = render_fn(
-                viewpoint_cam, gaussians, pipe, bg,
+                viewpoint_cam, gaussians.with_residual(viewpoint_cam), pipe, bg,
                 require_coord=False,
                 require_depth=False,
             )

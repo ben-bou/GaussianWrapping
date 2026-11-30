@@ -13,14 +13,14 @@ from typing import Union, Optional, List
 import torch
 import math
 import numpy as np
-from gaussian_wrapping.utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
+from gaussian_wrapping.utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation, matrix_to_quaternion
 from torch import nn
 import os
 from gaussian_wrapping.utils.system_utils import mkdir_p
 from plyfile import PlyData, PlyElement
 from gaussian_wrapping.utils.sh_utils import RGB2SH
 from simple_knn._C import distCUDA2
-from gaussian_wrapping.utils.graphics_utils import BasicPointCloud
+from gaussian_wrapping.utils.graphics_utils import BasicPointCloud, rotation_6d_to_matrix
 from gaussian_wrapping.utils.general_utils import strip_symmetric, build_scaling_rotation
 from gaussian_wrapping.scene.appearance_network import AppearanceNetwork
 from gaussian_wrapping.utils.sh_utils import SH2RGB
@@ -462,6 +462,116 @@ class GaussianModel:
         
         return smallest_axis
     
+    def with_residual(self, cam) -> "GaussianModel":
+        """
+        Return a new GaussianModel with parameters transformed by the camera's
+        pose residual (se(3)-like: 3 translation + 6D rotation).
+
+        The effective camera-to-world transform is:
+            c2w_eff = c2w_base @ delta(xi)
+        where xi = [rho, phi] is the learned residual.
+
+        Equivalently, in world space the Gaussians are transformed by:
+            R_eff = R_cam^T @ R_phi @ R_cam
+            t_eff = R_cam^T @ (R_phi @ t_cam + rho - t_cam)
+
+        This keeps the camera at its base VGGT-omega pose (so the rasterizer
+        sees the original world_view_transform) while moving the Gaussians
+        into the effective pose, allowing gradients to flow through the
+        rasterizer back to pose_residual.
+
+        Args:
+            cam: Camera object with pose_residual (nn.Parameter of 9, or None)
+                 and world_view_transform.
+
+        Returns:
+            A new GaussianModel with transformed parameters, or self if
+            cam.pose_residual is None.
+        """
+        if cam.pose_residual is None:
+            return self
+
+        device = self._xyz.device
+        dtype = self._xyz.dtype
+
+        # Extract residual: 3 translation + 6D rotation
+        dx = cam.pose_residual[:3]          # (3,)
+        drot = cam.pose_residual[3:9]       # (6,)
+
+        # Add identity 6D rotation [1, 0, 0, 0, 1, 0]
+        identity_6d = torch.tensor([1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                                   device=drot.device, dtype=drot.dtype)
+        rot = rotation_6d_to_matrix((drot + identity_6d).unsqueeze(0)).squeeze(0)  # (3, 3)
+
+        # Extract base camera pose from world_view_transform
+        # world_view_transform[:3, :3] = R_cam (camera rotation)
+        # world_view_transform[3, :3]  = t_cam^T (camera position as row vector)
+        R_cam = cam.world_view_transform[:3, :3]  # (3, 3)
+        t_cam = cam.world_view_transform[3, :3]   # (3,)
+
+        # Compute world-space effective transform
+        R_eff = R_cam.T @ rot @ R_cam              # (3, 3)
+        t_eff = R_cam.T @ (rot @ t_cam + dx - t_cam)  # (3,)
+
+        # Create new GaussianModel with same configuration
+        new_gaussians = GaussianModel(
+            sh_degree=self.max_sh_degree,
+            use_mip_filter=self.use_mip_filter,
+            learn_occupancy=self.learn_occupancy,
+            use_radegs_densification=self.use_radegs_densification,
+            use_appearance_network=self.use_appearance_network,
+            n_gaussian_features=self.n_gaussian_features,
+            n_pivots_per_gaussian=self.n_pivots_per_gaussian,
+            use_unbounded_opacity=self.use_unbounded_opacity,
+            use_exposure_compensation=self.use_exposure_compensation,
+        )
+
+        # Copy all parameters as new Parameters (gradients flow through)
+        new_gaussians._xyz = nn.Parameter(
+            (R_eff @ self._xyz.T).T + t_eff  # (N, 3)
+        )
+        new_gaussians._features_dc = nn.Parameter(self._features_dc.clone())
+        new_gaussians._features_rest = nn.Parameter(self._features_rest.clone())
+        new_gaussians._opacity = nn.Parameter(self._opacity.clone())
+        new_gaussians._scaling = nn.Parameter(self._scaling.clone())
+
+        # Rotate Gaussian rotations by R_eff
+        current_rots = build_rotation(self._rotation)  # (N, 3, 3)
+        new_rots = R_eff.unsqueeze(0) @ current_rots   # (N, 3, 3)
+        new_gaussians._rotation = nn.Parameter(matrix_to_quaternion(new_rots))
+
+        # Copy other attributes
+        new_gaussians.max_radii2D = self.max_radii2D.clone()
+        new_gaussians.xyz_gradient_accum = self.xyz_gradient_accum.clone()
+        new_gaussians.denom = self.denom.clone()
+        new_gaussians.spatial_lr_scale = self.spatial_lr_scale
+        new_gaussians.active_sh_degree = self.active_sh_degree
+        new_gaussians.max_sh_degree = self.max_sh_degree
+        new_gaussians.use_mip_filter = self.use_mip_filter
+        new_gaussians.learn_occupancy = self.learn_occupancy
+        new_gaussians.use_radegs_densification = self.use_radegs_densification
+        new_gaussians.use_appearance_network = self.use_appearance_network
+        new_gaussians.use_exposure_compensation = self.use_exposure_compensation
+        new_gaussians.n_pivots_per_gaussian = self.n_pivots_per_gaussian
+        new_gaussians.use_gaussian_features = self.use_gaussian_features
+        new_gaussians.n_gaussian_features = self.n_gaussian_features
+
+        if self.use_mip_filter:
+            new_gaussians.filter_3D = self.filter_3D.clone()
+        if self.learn_occupancy:
+            new_gaussians._base_occupancy = self._base_occupancy.clone()
+            new_gaussians._occupancy_shift = self._occupancy_shift.clone()
+        if self.use_gaussian_features:
+            new_gaussians._gaussian_features = self._gaussian_features.clone()
+        if self.use_appearance_network:
+            new_gaussians.appearance_network = self.appearance_network
+            new_gaussians._appearance_embeddings = self._appearance_embeddings
+
+        # Setup functions (activations, etc.)
+        new_gaussians.setup_functions(use_unbounded_opacity=self.use_unbounded_opacity)
+
+        return new_gaussians
+
     def convert_features_to_normals(self, normalize: bool = True, use_smallest_axis: Optional[bool] = None):
         assert self.use_gaussian_features
         
