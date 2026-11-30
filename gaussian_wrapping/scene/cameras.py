@@ -91,9 +91,10 @@ class Camera(nn.Module):
         rot = rotation_6d_to_matrix((drot + identity_6d).unsqueeze(0)).squeeze(0) # (3, 3)
 
         # Build delta transform (camera-to-world convention)
-        delta = torch.eye(4, device=self.world_view_transform.device, dtype=self.world_view_transform.dtype)
-        delta[:3, :3] = rot
-        delta[:3, 3] = dx
+        delta = torch.cat([
+            torch.cat([rot, dx.unsqueeze(-1)], dim=1),
+            torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=self.data_device, dtype=self.world_view_transform.dtype)
+        ], dim=0)
 
         # Base world-to-view (4, 4)
         base_w2v = self.base_world_view_transform
