@@ -302,6 +302,8 @@ class TrainingConfig:
     regularization_from_iter: int = 7_000
     lambda_depth_normal: float = 0.05
     mask_depth_normal: bool = False
+    use_mask_opacity_loss: bool = False
+    mask_opacity_lambda: float = 1.0
     dense_gaussians: bool = False
     detach_gaussian_rendering: bool = False
     N_max_gaussians: Optional[int] = None
@@ -359,6 +361,8 @@ class TrainingConfig:
             raise ValueError(
                 f"TrainingConfig.port must be -1 or in 1..65535 (got {self.port})."
             )
+        if self.mask_opacity_lambda < 0:
+            raise ValueError("TrainingConfig.mask_opacity_lambda must be >= 0")
 
 
 @dataclass

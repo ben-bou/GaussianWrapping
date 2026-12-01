@@ -7,19 +7,19 @@ from gaussian_wrapping.scene.gaussian_model import GaussianModel
 
 
 def render_ours(
-    viewpoint_camera, 
-    pc : GaussianModel, 
-    pipe, 
-    bg_color : torch.Tensor, 
-    kernel_size = 0.0, 
-    scaling_modifier = 1.0, 
+    viewpoint_camera,
+    pc : GaussianModel,
+    pipe,
+    bg_color : torch.Tensor,
+    kernel_size = 0.0,
+    scaling_modifier = 1.0,
     require_coord : bool = False,
     require_depth : bool = True,
     colors_precomp : Optional[torch.Tensor]=None,
 ):
     """
-    Render the scene. 
-    
+    Render the scene.
+
     Background tensor (bg_color) must be on GPU!
     """
 
@@ -31,7 +31,7 @@ def render_ours(
         screenspace_points.retain_grad()
     except:
         pass
-    
+
     active_sg_degree = 0
 
     raster_settings = GaussianRasterizationSettings(
@@ -71,11 +71,11 @@ def render_ours(
     # If precomputed colors are provided, use them. Otherwise, if it is desired to precompute colors
     # from SHs in Python, do it. If not, then SH -> RGB conversion will be done by rasterizer.
     shs = pc.get_features if colors_precomp is None else None
-    
+
     # sg_axis = pc.get_sg_axis
     # sg_sharpness = pc.get_sg_sharpness
     # sg_color = pc.get_sg_color
-    
+
     n_gaussians = pc._xyz.shape[0]
     sg_axis = torch.zeros(n_gaussians, active_sg_degree, 3, device=pc._xyz.device)
     sg_sharpness = torch.zeros(n_gaussians, active_sg_degree, device=pc._xyz.device)
@@ -98,7 +98,7 @@ def render_ours(
     # Those Gaussians that were frustum culled or had a radius of 0 were not visible.
     # They will be excluded from value updates used in the splitting criteria.
     return {"render": rendered_image,
-            "mask": None,
+            "mask": rendered_alpha,
             "expected_coord": None,
             "median_coord": None,
             "expected_depth": rendered_median_depth,
@@ -119,9 +119,9 @@ def integrate_ours(points3D, viewpoint_camera, pc : GaussianModel, pipe, kernel_
     # Set up rasterization configuration
     tanfovx = math.tan(viewpoint_camera.FoVx * 0.5)
     tanfovy = math.tan(viewpoint_camera.FoVy * 0.5)
-    
+
     active_sg_degree = 0
-        
+
     raster_settings = GaussianRasterizationSettings(
         image_height=int(viewpoint_camera.image_height),
         image_width=int(viewpoint_camera.image_width),
@@ -158,7 +158,7 @@ def integrate_ours(points3D, viewpoint_camera, pc : GaussianModel, pipe, kernel_
 
     depth_plane_precomp = None
 
-    # Rasterize visible Gaussians to image, obtain their radii (on screen). 
+    # Rasterize visible Gaussians to image, obtain their radii (on screen).
     alpha_integrated, inside = rasterizer.integrate(
         points3D = points3D,
         means3D = means3D,
@@ -172,17 +172,17 @@ def integrate_ours(points3D, viewpoint_camera, pc : GaussianModel, pipe, kernel_
     # They will be excluded from value updates used in the splitting criteria.
     return {"alpha_integrated": alpha_integrated,
             "inside": inside}
-    
-    
+
+
 def sample_depth_with_ours(points3D, viewpoint_camera: Camera, pc : GaussianModel, pipe : torch.Tensor, kernel_size : float, scaling_modifier = 1.0):
 
     # Set up rasterization configuration
     tanfovx = math.tan(viewpoint_camera.FoVx * 0.5)
     tanfovy = math.tan(viewpoint_camera.FoVy * 0.5)
-    
+
     active_sg_degree = 0
 
-        
+
     raster_settings = GaussianRasterizationSettings(
         image_height=int(viewpoint_camera.image_height),
         image_width=int(viewpoint_camera.image_width),
@@ -217,7 +217,7 @@ def sample_depth_with_ours(points3D, viewpoint_camera: Camera, pc : GaussianMode
         scales = pc.get_scaling_with_3D_filter
         rotations = pc.get_rotation
 
-    # Rasterize visible Gaussians to image, obtain their radii (on screen). 
+    # Rasterize visible Gaussians to image, obtain their radii (on screen).
     depth, inside = rasterizer.sample_depth(
         points3D = points3D,
         means3D = means3D,
@@ -230,20 +230,20 @@ def sample_depth_with_ours(points3D, viewpoint_camera: Camera, pc : GaussianMode
     # They will be excluded from value updates used in the splitting criteria.
     return {"sampled_depth": depth,
             "inside": inside}
-    
-    
+
+
 @torch.no_grad()
 def sample_depth_and_normal_in_view(
-    points: torch.Tensor, 
-    viewpoint_camera: Camera, 
-    gaussians: GaussianModel, 
-    pipe, 
-    background: torch.Tensor, 
-    kernel_size: float=0.0, 
+    points: torch.Tensor,
+    viewpoint_camera: Camera,
+    gaussians: GaussianModel,
+    pipe,
+    background: torch.Tensor,
+    kernel_size: float=0.0,
     scaling_modifier: float=1.0
 ):
     from gaussian_wrapping.utils.geometry_utils import sample_depth_normal, depth_to_normal_with_mask
-    
+
     # Get depth and normal maps
     render_pkg = render_ours(
         viewpoint_camera=viewpoint_camera,
@@ -255,6 +255,6 @@ def sample_depth_and_normal_in_view(
     )
     depth = render_pkg["median_depth"]  # (1, H, W)
     normal, _ = depth_to_normal_with_mask(viewpoint_camera, depth)  # (3, H, W), (1, H, W)
-    
+
     # Sample depth and normal for each point
     return sample_depth_normal(viewpoint_camera, depth, normal, points)

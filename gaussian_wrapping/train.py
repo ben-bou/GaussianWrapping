@@ -364,6 +364,33 @@ def training(
         ssim_value = fused_ssim(image.unsqueeze(0), gt_image.unsqueeze(0), padding="valid")
         loss = (1.0 - opt.lambda_dssim) * Ll1 + opt.lambda_dssim * (1.0 - ssim_value)
 
+        # ---Mask opacity regularization---
+        # Encourage the rendered opacity to vanish in masked-out regions so
+        # Gaussians are not placed there. Normalised by the number of masked
+        # pixels so the gradient strength is independent of mask coverage.
+        if args.mask_opacity_loss and viewpoint_cam.gt_mask is not None:
+            rendered_opacity = render_pkg["mask"]  # (1, H, W) accumulated alpha
+            inverse_mask = 1.0 - viewpoint_cam.gt_mask  # 1 where masked out
+            n_masked = inverse_mask.sum().clamp(min=1.0)
+            mask_opacity_loss = (rendered_opacity * inverse_mask).sum() / n_masked
+            loss = loss + args.mask_opacity_lambda * mask_opacity_loss
+
+            if run is not None:
+                run.log(
+                    {
+                        "MaskOpacity/loss": mask_opacity_loss.item(),
+                        "MaskOpacity/rendered_alpha": wandb.Image(
+                            rendered_opacity.squeeze().detach().cpu().numpy(),
+                            caption=f"Rendered alpha iter {iteration}",
+                        ),
+                        "MaskOpacity/inverse_mask": wandb.Image(
+                            inverse_mask.squeeze().detach().cpu().numpy(),
+                            caption=f"Inverse mask iter {iteration}",
+                        ),
+                    },
+                    step=iteration,
+                )
+
         # ---Pose refinement regularization---
         if args.use_pose_refinement and iteration >= args.pose_refine_from_iter:
             pose_reg = 0.0
@@ -544,13 +571,6 @@ def training(
         
         # ---Backward pass---
         loss.backward()
-
-        if args.use_pose_refinement:
-            for cam in scene.getTrainCameras():
-                if cam.pose_residual is not None:
-                    print(f"pose_residual.grad: {cam.pose_residual.grad}")
-                    print(f"world_view_transform.grad_fn: {cam.world_view_transform.grad_fn}")
-                    break
 
 
         iter_end.record()
@@ -931,7 +951,11 @@ def main(argv=None):
     parser.add_argument("--regularization_from_iter", type=int, default = 7_000)
     parser.add_argument("--lambda_depth_normal", type=float, default = 0.05)
     parser.add_argument("--mask_depth_normal", action="store_true")
-    
+    parser.add_argument("--mask-opacity-loss", action=BooleanOptionalAction, default=False,
+        help="Encourage zero rendered opacity in masked-out regions.")
+    parser.add_argument("--mask-opacity-lambda", type=float, default=1.0,
+        help="Weight for the mask opacity loss.")
+
     # ----- Multiview Regularization -----
     parser.add_argument("--multiview", action=BooleanOptionalAction, default=True)
     parser.add_argument("--multiview_config", type=str, default="fast")

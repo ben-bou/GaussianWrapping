@@ -3,7 +3,7 @@
 # GRAPHDECO research group, https://team.inria.fr/graphdeco
 # All rights reserved.
 #
-# This software is free for non-commercial, research and evaluation use 
+# This software is free for non-commercial, research and evaluation use
 # under the terms of the LICENSE.md file.
 #
 # For inquiries contact  george.drettakis@inria.fr
@@ -139,7 +139,7 @@ def storePly(path, xyz, rgb):
     dtype = [('x', 'f4'), ('y', 'f4'), ('z', 'f4'),
             ('nx', 'f4'), ('ny', 'f4'), ('nz', 'f4'),
             ('red', 'u1'), ('green', 'u1'), ('blue', 'u1')]
-    
+
     normals = np.zeros_like(xyz)
 
     elements = np.empty(xyz.shape[0], dtype=dtype)
@@ -153,9 +153,10 @@ def storePly(path, xyz, rgb):
 
 def readColmapSceneInfo(path, images, eval, llffhold=8, ply_output_path=None, masks_folder=None):
     # NOTE: There is a slight naming difference in the PGSR pre-processing
+    print('Loading Colmap Scene Info')
     sparse_folder_possibilities = ["sparse", "sparse/0/"]
     for sparse_folder in sparse_folder_possibilities:
-        try:
+        #try:
             try:
                 cameras_extrinsic_file = os.path.join(path, f"{sparse_folder}", "images.bin")
                 cameras_intrinsic_file = os.path.join(path, f"{sparse_folder}", "cameras.bin")
@@ -201,8 +202,8 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, ply_output_path=None, ma
                                 nerf_normalization=nerf_normalization,
                                 ply_path=ply_path)
             return scene_info
-        except:
-            pass
+        #except:
+        #    pass
     raise ValueError(f"Could not find Colmap scene info in {path}")
 
 def readCamerasFromTransforms(path, transformsfile, white_background, extension=".png"):
@@ -242,12 +243,12 @@ def readCamerasFromTransforms(path, transformsfile, white_background, extension=
             image = Image.fromarray(np.array(arr*255.0, dtype=np.uint8), "RGBA")
 
             fovy = focal2fov(fov2focal(fovx, image.size[0]), image.size[1])
-            FovY = fovy 
+            FovY = fovy
             FovX = fovx
 
             cam_infos.append(CameraInfo(uid=idx, R=R, T=T, FovY=FovY, FovX=FovX, image=image,
                             image_path=image_path, image_name=image_name, width=image.size[0], height=image.size[1]))
-            
+
     return cam_infos
 
 def readNerfSyntheticInfo(path, white_background, eval, extension=".png", ply_output_path=None):
@@ -255,7 +256,7 @@ def readNerfSyntheticInfo(path, white_background, eval, extension=".png", ply_ou
     train_cam_infos = readCamerasFromTransforms(path, "transforms_train.json", white_background, extension)
     print("Reading Test Transforms")
     test_cam_infos = readCamerasFromTransforms(path, "transforms_test.json", white_background, extension)
-    
+
     if not eval:
         train_cam_infos.extend(test_cam_infos)
         test_cam_infos = []
