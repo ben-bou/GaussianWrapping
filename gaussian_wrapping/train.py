@@ -386,7 +386,7 @@ def training(
                     and iteration % args.log_interval == 0
                 ):
                     alpha_np = rendered_opacity.squeeze().detach().cpu().numpy()
-                    alpha_rgb = np.stack([alpha_np] * 3, axis=0)
+                    alpha_rgb = np.stack([alpha_np] * 3, axis=-1)
                     wandb_log_images_dict = {
                         "MaskOpacity/rendered_alpha": wandb.Image(
                             alpha_rgb,
