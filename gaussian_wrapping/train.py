@@ -368,7 +368,7 @@ def training(
         # Encourage the rendered opacity to vanish in masked-out regions so
         # Gaussians are not placed there. Normalised by the number of masked
         # pixels so the gradient strength is independent of mask coverage.
-        if args.mask_opacity_loss and viewpoint_cam.gt_mask is not None:
+        if args.use_mask_opacity_loss and viewpoint_cam.gt_mask is not None:
             rendered_opacity = render_pkg["mask"]  # (1, H, W) accumulated alpha
             inverse_mask = 1.0 - viewpoint_cam.gt_mask  # 1 where masked out
             n_masked = inverse_mask.sum().clamp(min=1.0)
@@ -952,6 +952,7 @@ def main(argv=None):
     parser.add_argument("--lambda_depth_normal", type=float, default = 0.05)
     parser.add_argument("--mask_depth_normal", action="store_true")
     parser.add_argument("--mask-opacity-loss", action=BooleanOptionalAction, default=False,
+        dest="use_mask_opacity_loss",
         help="Encourage zero rendered opacity in masked-out regions.")
     parser.add_argument("--mask-opacity-lambda", type=float, default=1.0,
         help="Weight for the mask opacity loss.")
