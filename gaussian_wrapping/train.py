@@ -377,19 +377,23 @@ def training(
 
             if run is not None:
                 run.log(
-                    {
-                        "MaskOpacity/loss": mask_opacity_loss.item(),
-                        "MaskOpacity/rendered_alpha": wandb.Image(
-                            rendered_opacity.squeeze().detach().cpu().numpy(),
-                            caption=f"Rendered alpha iter {iteration}",
-                        ),
-                        "MaskOpacity/inverse_mask": wandb.Image(
-                            inverse_mask.squeeze().detach().cpu().numpy(),
-                            caption=f"Inverse mask iter {iteration}",
-                        ),
-                    },
+                    {"MaskOpacity/loss": mask_opacity_loss.item()},
                     step=iteration,
                 )
+                if (
+                    WANDB_FOUND
+                    and args.log_interval is not None
+                    and iteration % args.log_interval == 0
+                ):
+                    alpha_np = rendered_opacity.squeeze().detach().cpu().numpy()
+                    alpha_rgb = np.stack([alpha_np] * 3, axis=0)
+                    wandb_log_images_dict = {
+                        "MaskOpacity/rendered_alpha": wandb.Image(
+                            alpha_rgb,
+                            caption=f"Rendered alpha iter {iteration}",
+                        ),
+                    }
+                    run.log(wandb_log_images_dict, step=iteration)
 
         # ---Pose refinement regularization---
         if args.use_pose_refinement and iteration >= args.pose_refine_from_iter:
