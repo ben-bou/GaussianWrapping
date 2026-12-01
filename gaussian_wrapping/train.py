@@ -370,7 +370,7 @@ def training(
         # pixels so the gradient strength is independent of mask coverage.
         if args.use_mask_opacity_loss and viewpoint_cam.gt_mask is not None:
             rendered_opacity = render_pkg["mask"]  # (1, H, W) accumulated alpha
-            inverse_mask = 1.0 - viewpoint_cam.gt_mask  # 1 where masked out
+            inverse_mask = 1.0 - viewpoint_cam.gt_mask.cuda()  # 1 where masked out
             n_masked = inverse_mask.sum().clamp(min=1.0)
             mask_opacity_loss = (rendered_opacity * inverse_mask).sum() / n_masked
             loss = loss + args.mask_opacity_lambda * mask_opacity_loss
