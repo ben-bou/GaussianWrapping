@@ -156,7 +156,7 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, ply_output_path=None, ma
     print('Loading Colmap Scene Info')
     sparse_folder_possibilities = ["sparse", "sparse/0/"]
     for sparse_folder in sparse_folder_possibilities:
-        #try:
+        try:
             try:
                 cameras_extrinsic_file = os.path.join(path, f"{sparse_folder}", "images.bin")
                 cameras_intrinsic_file = os.path.join(path, f"{sparse_folder}", "cameras.bin")
@@ -202,8 +202,8 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, ply_output_path=None, ma
                                 nerf_normalization=nerf_normalization,
                                 ply_path=ply_path)
             return scene_info
-        #except:
-        #    pass
+        except:
+            pass
     raise ValueError(f"Could not find Colmap scene info in {path}")
 
 def readCamerasFromTransforms(path, transformsfile, white_background, extension=".png"):
