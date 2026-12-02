@@ -655,11 +655,11 @@ def run_training(config: TrainingConfig) -> TrainingResult:
                 # Log images (Rendered RGB vs GT RGB)
                 wandb_log_images_dict = {
                     "Alignment/Rendered RGB": wandb.Image(
-                        image.detach().cpu().numpy(),
+                        image.detach().permute(1, 2, 0).cpu().numpy(),
                         caption=f"Rendered RGB iter {alignment_iter}"
                     ),
                     "Alignment/GT RGB": wandb.Image(
-                        gt_image.detach().cpu().numpy(),
+                        gt_image.detach().permute(1, 2, 0).cpu().numpy(),
                         caption=f"GT RGB iter {alignment_iter}"
                     ),
                 }

@@ -172,7 +172,7 @@ def training(
         if pose_state:
             for cam in scene.getTrainCameras():
                 if cam.uid in pose_state:
-                    cam.pose_residual = nn.Parameter(pose_state[cam.uid].to(cam.data_device))
+                    cam.pose_residual = nn.Parameter(pose_state[cam.uid].to(cam.world_view_transform.device))
                     cam.pose_refinement_enabled = True
         if args.use_normal_field:
             if first_iter > normal_field_config["start_iter"]:
@@ -1059,7 +1059,7 @@ def main(argv=None):
     print('Training time: %fs'%(time_total))
 
     # ---Phase 2: Test view pose alignment (VGGT-X style)---
-    if args.pose_alignment:
+    if args.pose_alignment_enabled:
         print("[INFO] Starting test view pose alignment (Phase 2).")
 
         # Recreate background (same logic as training)
@@ -1086,7 +1086,7 @@ def main(argv=None):
                 cam.pose_refinement_enabled = False
             else:
                 cam.pose_residual = nn.Parameter(
-                    torch.zeros(9, device=cam.data_device)
+                    torch.zeros(9, device=cam.cam.world_view_transform.device)
                 )
                 cam.pose_refinement_enabled = True
                 pose_params.append(cam.pose_residual)
