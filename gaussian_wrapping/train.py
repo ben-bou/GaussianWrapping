@@ -386,11 +386,12 @@ def training(
                     and iteration % args.log_interval == 0
                 ):
                     alpha_np = rendered_opacity.squeeze().detach().cpu().numpy()
-                    alpha_rgb = np.stack([alpha_np] * 3, axis=-1)
+                    #alpha_np = np.uint8(255*alpha_np)
                     wandb_log_images_dict = {
                         "MaskOpacity/rendered_alpha": wandb.Image(
-                            alpha_rgb,
-                            caption=f"Rendered alpha iter {iteration}",
+                            np.uint8(255*alpha_np),
+                            caption=f"Rendered alpha iter {iteration}; Min: {alpha_np.min():.2f}, Max: {alpha_np.max():.2f}",
+                            mode="L",
                         ),
                     }
                     run.log(wandb_log_images_dict, step=iteration)
