@@ -826,6 +826,7 @@ def training(
         bg=bg,
         run=run,
         log_interval=log_interval,
+        dataset=dataset,
     )
     
     if WANDB_FOUND:
@@ -835,7 +836,7 @@ def training(
 
 
 def run_pose_alignment(
-    scene, gaussians, args, opt, pipe, render_fn, bg, run, log_interval
+    scene, gaussians, args, opt, pipe, render_fn, bg, run, log_interval, dataset
 ):
     """Run Phase 2 test view pose alignment (VGGT-X style).
 
